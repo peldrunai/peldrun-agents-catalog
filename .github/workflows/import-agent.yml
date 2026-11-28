@@ -1,0 +1,223 @@
+# .github/workflows/import-agent.yml
+name: Import Agent to Catalog
+
+# Manual entry point for publishing an agent into catalog.json.
+# The agent lives in its OWN repository and publishes two release assets:
+#   1. <id>-<version>.json      -- the agent manifest (single JSON, <= 1 MiB)
+#   2. agent-catalog-entry.json -- the catalog document passed to --url
+# This workflow imports (2), which in turn downloads and verifies (1).
+
+on:
+  workflow_dispatch:
+    inputs:
+      entry_url:
+        description: 'HTTPS URL of the remote agent-catalog-entry.json (from a GitHub Release)'
+        required: true
+        type: string
+      agent_id:
+        description: 'Optional: agent id (e.g. api_designer) used for the PR branch name'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+# Serialize imports: two concurrent runs would branch from the same base
+# and produce conflicting PRs against catalog.json.
+concurrency:
+  group: import-agent-catalog
+  cancel-in-progress: false
+
+jobs:
+  import:
+    name: Import Agent
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout catalog repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install jsonschema==4.23.0
+
+      - name: Verify required files exist
+        run: |
+          missing=0
+          for f in scripts/import_catalog_entry.py scripts/validate.py schema/catalog.schema.json catalog.json; do
+            if [ ! -f "$f" ]; then
+              echo "::error::required file not found: $f"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      # Inputs are passed through env vars, never interpolated into the
+      # shell command line, so a crafted input cannot inject commands.
+      - name: Resolve branch slug
+        id: slug
+        env:
+          AGENT_ID: ${{ inputs.agent_id }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+
+          raw = (os.environ.get("AGENT_ID") or "").strip().lower()
+          slug = re.sub(r"[^a-z0-9_-]", "-", raw).strip("-_")[:48]
+          if not slug:
+              slug = os.environ["RUN_ID"]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"slug={slug}\n")
+          print(f"Branch slug: {slug}")
+          PY
+
+      - name: Run import script
+        env:
+          ENTRY_URL: ${{ inputs.entry_url }}
+        run: |
+          python scripts/import_catalog_entry.py \
+            --url "$ENTRY_URL" \
+            --catalog catalog.json
+
+      - name: Validate catalog after import
+        run: python scripts/validate.py
+
+      # PRs opened with GITHUB_TOKEN do not trigger other workflows, so
+      # validate-catalog.yml will not run on the generated PR. Re-run its
+      # schema layer here so the import is never merged unvalidated.
+      - name: Cross-check catalog against JSON Schema
+        run: |
+          python - <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          from jsonschema import Draft7Validator, FormatChecker
+
+          schema = json.loads(Path("schema/catalog.schema.json").read_text(encoding="utf-8"))
+          catalog = json.loads(Path("catalog.json").read_text(encoding="utf-8"))
+          Draft7Validator.check_schema(schema)
+          errors = sorted(
+              Draft7Validator(schema, format_checker=FormatChecker()).iter_errors(catalog),
+              key=lambda e: list(e.path),
+          )
+          if errors:
+              for err in errors:
+                  location = "/".join(str(p) for p in err.path) or "<root>"
+                  print(f"::error::catalog.json [{location}]: {err.message}")
+              sys.exit(1)
+          print("OK: catalog.json conforms to schema/catalog.schema.json")
+          PY
+
+      # merge_into_catalog always bumps updated_at, so a raw file diff is
+      # never empty. Compare the items map instead and revert a no-op
+      # import, otherwise every re-run would open an empty PR.
+      - name: Detect item changes
+        id: changes
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          head = subprocess.run(
+              ["git", "show", "HEAD:catalog.json"],
+              capture_output=True, text=True,
+          )
+          before_items = {}
+          if head.returncode == 0:
+              before_items = {i["id"]: i for i in json.loads(head.stdout).get("items", [])}
+
+          after_doc = json.loads(Path("catalog.json").read_text(encoding="utf-8"))
+          after_items = {i["id"]: i for i in after_doc.get("items", [])}
+
+          added = sorted(set(after_items) - set(before_items))
+          updated = sorted(
+              k for k in set(after_items) & set(before_items)
+              if after_items[k] != before_items[k]
+          )
+          changed = bool(added or updated)
+
+          if not changed:
+              subprocess.run(["git", "checkout", "--", "catalog.json"], check=True)
+              print("::notice::Import is a no-op: items are identical. No PR will be opened.")
+
+          summary = ", ".join(added + updated)
+          flag = "true" if changed else "false"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write("changed=" + flag + "\n")
+              fh.write("ids=" + summary + "\n")
+              fh.write("added=" + str(len(added)) + "\n")
+              fh.write("updated=" + str(len(updated)) + "\n")
+          print(f"added={added} updated={updated}")
+          PY
+
+      - name: Create Pull Request
+        if: steps.changes.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v6
+        with:
+          # Optional PAT: when set, the PR triggers validate-catalog.yml.
+          # Falls back to GITHUB_TOKEN, whose PRs do not trigger workflows.
+          token: ${{ secrets.CATALOG_IMPORT_PAT || secrets.GITHUB_TOKEN }}
+          branch: add-agent-${{ steps.slug.outputs.slug }}
+          title: "feat(catalog): import agent ${{ steps.changes.outputs.ids }}"
+          commit-message: "feat(catalog): import agent ${{ steps.changes.outputs.ids }}"
+          body: |
+            ## Automated Agent Import
+
+            Generated by the `Import Agent to Catalog` workflow.
+
+            **Source entry:** `${{ inputs.entry_url }}`
+            **Agents:** `${{ steps.changes.outputs.ids }}`
+            **Added:** ${{ steps.changes.outputs.added }} | **Updated:** ${{ steps.changes.outputs.updated }}
+
+            ### Verified by the import script
+            - Entry document validated against `schema/catalog.schema.json`.
+            - Every manifest downloaded over HTTPS within the 1 MiB cap.
+            - SHA-256 of the downloaded bytes matches `checksum_sha256`.
+            - Manifest declares a non-empty `id` and `system_prompt`.
+            - Manifest `id` and `version` match the catalog item.
+            - Merged catalog re-validated before write (atomic tmp + rename).
+
+            ### Reviewer checklist
+            - [ ] `download_url` is a tag-pinned release asset, not a `main` branch raw URL
+            - [ ] Agent id does not collide with a built-in system agent
+            - [ ] `brand_color` mirrors the manifest `core_color`
+            - [ ] Manifest carries `icon_type: "svg"` when an inline SVG icon is used
+            - [ ] License, trust tier and stability are accurate
+
+            ---
+            *Auto-generated by GitHub Actions*
+          delete-branch: true
+
+      - name: Write run summary
+        if: always()
+        env:
+          ENTRY_URL: ${{ inputs.entry_url }}
+          CHANGED: ${{ steps.changes.outputs.changed }}
+          IDS: ${{ steps.changes.outputs.ids }}
+        run: |
+          {
+            echo "## Agent import"
+            echo ""
+            echo "- Source: \`$ENTRY_URL\`"
+            echo "- Agents: \`${IDS:-none}\`"
+            if [ "$CHANGED" = "true" ]; then
+              echo "- Result: pull request opened"
+            else
+              echo "- Result: no item changes; catalog left untouched"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
