@@ -2,6 +2,50 @@
   "$comment": "catalog.json",
   "schema_version": 1,
   "description": "Official PELDRUN Agent Catalog. Each item is a pointer to a single agent manifest JSON published as a release asset in that agent's own repository. Entries are appended by scripts/import_agent.py, never hand-authored.",
-  "updated_at": "2026-11-29T00:00:00Z",
-  "items": []
+  "updated_at": "2026-11-28T22:03:56Z",
+  "items": [
+    {
+      "id": "api_designer",
+      "name": "API Designer",
+      "description": "Designs and reviews REST and GraphQL API contracts before implementation.",
+      "version": "1.0.0",
+      "download_url": "https://github.com/peldrun-agent/api-designer/releases/download/v1.0.0/api_designer-1.0.0.json",
+      "checksum_sha256": "05dc61a46cea96f77db33aa9914629815512502a746f6aa3fca1093096397dfe",
+      "trust": "verified",
+      "stability": "stable",
+      "display_name": "API Designer",
+      "brand_color": "#0F766E",
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\"\n     stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\"/>\n  <path d=\"M9 8h6\"/>\n  <path d=\"M9 12h6\"/>\n  <path d=\"M9 16h4\"/>\n  <circle cx=\"6\" cy=\"8\"  r=\"0.5\" fill=\"currentColor\" stroke=\"none\"/>\n  <circle cx=\"6\" cy=\"12\" r=\"0.5\" fill=\"currentColor\" stroke=\"none\"/>\n  <circle cx=\"6\" cy=\"16\" r=\"0.5\" fill=\"currentColor\" stroke=\"none\"/>\n</svg>",
+      "icon_type": "svg",
+      "tags": [
+        "api",
+        "openapi",
+        "graphql",
+        "design",
+        "review",
+        "architecture"
+      ],
+      "license": "MIT",
+      "release_date": "2026-11-29",
+      "author": "PELDRUN Team",
+      "author_url": "https://peldrun.ai",
+      "developer": {
+        "name": "PELDRUN Team",
+        "url": "https://peldrun.ai",
+        "email": "support@peldrun.ai",
+        "github_username": "peldrun-agent",
+        "verified": true
+      },
+      "repository_url": "https://github.com/peldrun-agent/api-designer",
+      "homepage": "https://github.com/peldrun-agents/api_designer",
+      "docs_url": "https://github.com/peldrun-agents/api_designer#readme",
+      "install_warnings": [
+        "Grants filesystem read and write access.",
+        "Grants filesystem write access.",
+        "Grants Python code execution.",
+        "Grants outbound HTTP requests to arbitrary URLs.",
+        "Grants Git operations; remote changes still require UI approval."
+      ]
+    }
+  ]
 }
