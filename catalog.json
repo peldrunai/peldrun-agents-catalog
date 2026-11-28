@@ -1,0 +1,7 @@
+{
+  "$comment": "catalog.json",
+  "schema_version": 1,
+  "description": "Official PELDRUN Agent Catalog. Each item is a pointer to a single agent manifest JSON published as a release asset in that agent's own repository. Entries are appended by scripts/import_agent.py, never hand-authored.",
+  "updated_at": "2026-11-29T00:00:00Z",
+  "items": []
+}

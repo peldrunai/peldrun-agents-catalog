@@ -1,0 +1,197 @@
+{
+
+  "$comment": "schema/catalog.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/peldrunai/peldrun-agents-catalog/main/schema/catalog.schema.json",
+  "title": "PELDRUN Agent Catalog",
+  "description": "JSON Schema for the remote agent catalog consumed by PELDRUN via PELDRUN_AGENT_CATALOG_URL. Mirrors omweb.agents.catalog.schema.AgentCatalogItem (Pydantic v2). Item objects allow additional properties because the backend model declares extra='allow'; the fields installable and installability_reason are backend-computed and must never be authored here.",
+  "type": "object",
+  "required": ["schema_version", "items"],
+  "additionalProperties": false,
+  "properties": {
+    "$comment": {
+      "type": "string",
+      "description": "Annotation keyword. Carries the repository-relative file path, because JSON forbids line comments."
+    },
+    "schema_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Catalog format version. Currently only 1 is supported. Validated by CI only; the backend ignores this field."
+    },
+    "description": {
+      "type": "string",
+      "description": "Human-readable description of the catalog's purpose."
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO-8601 timestamp of the last catalog update. Informational only."
+    },
+    "items": {
+      "type": "array",
+      "description": "List of installable agents.",
+      "items": { "$ref": "#/definitions/catalogItem" }
+    }
+  },
+  "definitions": {
+    "developerInfo": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "url": { "type": ["string", "null"], "format": "uri" },
+        "email": { "type": ["string", "null"] },
+        "avatar_url": { "type": ["string", "null"], "format": "uri" },
+        "github_username": { "type": ["string", "null"] },
+        "verified": { "type": "boolean", "default": false }
+      }
+    },
+    "catalogItem": {
+      "type": "object",
+      "required": ["id", "name", "version", "description"],
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{2,63}$",
+          "description": "Canonical agent identifier, mirroring _AGENT_ID_RE in omweb.agents.catalog.schema. Lowercase letters, digits, underscore and hyphen; 3-64 chars. Must equal the downloaded manifest's id after normalization, and must not collide with a built-in agent id or a canonical alias."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Technical name of the agent."
+        },
+        "display_name": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Human-friendly name shown in the UI. Falls back to `name` when null or omitted."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "One-line summary shown on the catalog card."
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
+          "description": "Semantic version. Must match the agent package's manifest.version."
+        },
+        "download_url": {
+          "type": ["string", "null"],
+          "format": "uri",
+          "pattern": "^https://",
+          "description": "HTTPS URL of the agent manifest: a single JSON file, never a ZIP archive. The backend enforces a hard cap of 1048576 bytes. Required for installability; when null the item is preview-only."
+        },
+        "checksum_sha256": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Lowercase hex SHA-256 of the exact JSON bytes served at download_url. Required for installability; when null the item is preview-only."
+        },
+        "brand_color": {
+          "type": ["string", "null"],
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "description": "Primary brand color as 6-digit hex (e.g. '#1A1A33'). Rendered as the catalog card accent. Should mirror the manifest's core_color so the installed agent card matches the catalog card."
+        },
+        "icon": {
+          "type": ["string", "null"],
+          "description": "Icon name (when icon_type='name') or full inline SVG markup (when icon_type='svg')."
+        },
+        "icon_type": {
+          "type": "string",
+          "enum": ["name", "svg"],
+          "default": "name",
+          "description": "How to interpret the `icon` field."
+        },
+        "author": {
+          "type": ["string", "null"],
+          "description": "Publisher name (flat, for backward compatibility with older catalogs). Prefer `developer` for richer metadata."
+        },
+        "author_url": {
+          "type": ["string", "null"],
+          "format": "uri"
+        },
+        "homepage": {
+          "type": ["string", "null"],
+          "format": "uri"
+        },
+        "developer": {
+          "oneOf": [
+            { "$ref": "#/definitions/developerInfo" },
+            { "type": "null" }
+          ],
+          "description": "Structured publisher metadata. Rendered as a rich block in the details modal when present."
+        },
+        "repository_url": {
+          "type": ["string", "null"],
+          "format": "uri",
+          "description": "Source repository URL."
+        },
+        "license": {
+          "type": ["string", "null"],
+          "maxLength": 80,
+          "description": "SPDX identifier (e.g. 'MIT', 'Apache-2.0')."
+        },
+        "docs_url": {
+          "type": ["string", "null"],
+          "format": "uri"
+        },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 32 },
+          "maxItems": 20,
+          "uniqueItems": true,
+          "description": "Free-form tags used for filtering in the store UI."
+        },
+        "trust": {
+          "type": "string",
+          "enum": ["verified", "community", "unverified"],
+          "default": "unverified",
+          "description": "Publisher trust tier. `verified` renders a shield badge."
+        },
+        "stability": {
+          "type": "string",
+          "enum": ["experimental", "beta", "stable", "deprecated"],
+          "default": "stable",
+          "description": "Lifecycle stability tier. Deprecated items still render but warn."
+        },
+        "release_date": {
+          "type": ["string", "null"],
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "ISO-8601 date of the release (YYYY-MM-DD)."
+        },
+        "deprecation_message": {
+          "type": ["string", "null"],
+          "maxLength": 500,
+          "description": "Optional message shown when stability='deprecated'."
+        },
+        "install_warnings": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 500 },
+          "maxItems": 10,
+          "description": "Advisory strings shown in the install confirmation dialog."
+        },
+        "installable": {
+          "not": {},
+          "description": "Backend-computed at load time by is_installable(). Must never be authored in catalog.json."
+        },
+        "installability_reason": {
+          "not": {},
+          "description": "Backend-computed at load time by installability_reason(). Must never be authored in catalog.json."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "download_url": { "type": "string" } },
+            "required": ["download_url"]
+          },
+          "then": { "required": ["checksum_sha256"] }
+        }
+      ]
+    }
+  }
+}

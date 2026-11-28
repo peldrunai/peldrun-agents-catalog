@@ -1,0 +1,148 @@
+# .github/workflows/validate-catalog.yml
+name: Validate Catalog
+
+# CI gate for catalog.json. Runs the same validator contributors run
+# locally (scripts/validate.py), then cross-checks the document against
+# schema/catalog.schema.json so the two layers cannot drift apart.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "catalog.json"
+      - "schema/**"
+      - "scripts/**"
+      - ".github/workflows/validate-catalog.yml"
+  pull_request:
+    paths:
+      - "catalog.json"
+      - "schema/**"
+      - "scripts/**"
+      - ".github/workflows/validate-catalog.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-catalog-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate catalog.json
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Show interpreter version
+        run: python --version
+
+      # Layer 1 -- field-level rules mirrored from PELDRUN's runtime
+      # (backend/omweb/agents/catalog/schema.py). Standard library only.
+      - name: Validate catalog (runtime rules)
+        run: python scripts/validate.py
+
+      # Layer 2 -- the published JSON Schema must itself be a valid
+      # Draft-07 document, otherwise editors and external consumers
+      # silently lose autocompletion and validation.
+      - name: Check schema document is well-formed
+        run: |
+          python - <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          path = Path("schema/catalog.schema.json")
+          if not path.is_file():
+              print(f"::error::missing schema file: {path}")
+              sys.exit(1)
+          try:
+              doc = json.loads(path.read_text(encoding="utf-8"))
+          except json.JSONDecodeError as exc:
+              print(f"::error::{path} is not valid JSON: {exc}")
+              sys.exit(1)
+          if doc.get("$schema") != "http://json-schema.org/draft-07/schema#":
+              print("::error::schema must declare Draft-07 via '$schema'")
+              sys.exit(1)
+          print(f"OK: {path} parses and declares Draft-07")
+          PY
+
+      # Layer 3 -- structural validation against the published schema.
+      # Catches unknown/misspelled fields that the hand-written validator
+      # would tolerate, because the schema sets additionalProperties=false.
+      - name: Cross-check catalog against JSON Schema
+        run: |
+          python -m pip install --disable-pip-version-check "jsonschema==4.*"
+          python - <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          from jsonschema import Draft7Validator, FormatChecker
+
+          schema = json.loads(
+              Path("schema/catalog.schema.json").read_text(encoding="utf-8")
+          )
+          catalog = json.loads(
+              Path("catalog.json").read_text(encoding="utf-8")
+          )
+
+          Draft7Validator.check_schema(schema)
+          validator = Draft7Validator(schema, format_checker=FormatChecker())
+          errors = sorted(validator.iter_errors(catalog), key=lambda e: e.path)
+          if errors:
+              for err in errors:
+                  location = "/".join(str(p) for p in err.path) or "<root>"
+                  print(f"::error::catalog.json [{location}]: {err.message}")
+              print(f"FAILED: {len(errors)} schema violation(s)")
+              sys.exit(1)
+          print("OK: catalog.json conforms to schema/catalog.schema.json")
+          PY
+
+      # Layer 4 -- byte hygiene. CRLF or a missing trailing newline makes
+      # every future diff noisy and breaks checksum reproducibility.
+      - name: Enforce LF endings and trailing newline
+        run: |
+          python - <<'PY'
+          import sys
+          from pathlib import Path
+
+          targets = [Path("catalog.json"), Path("schema/catalog.schema.json")]
+          targets += sorted(Path("scripts").glob("*.py"))
+          failures = []
+          for path in targets:
+              if not path.is_file():
+                  continue
+              raw = path.read_bytes()
+              if b"\r\n" in raw:
+                  failures.append(f"{path}: contains CRLF line endings")
+              if raw and not raw.endswith(b"\n"):
+                  failures.append(f"{path}: missing trailing newline")
+          for message in failures:
+              print(f"::error::{message}")
+          if failures:
+              sys.exit(1)
+          print("OK: LF endings and trailing newlines enforced")
+          PY
+
+      - name: Report failure summary
+        if: failure()
+        run: |
+          {
+            echo "## Catalog validation failed"
+            echo ""
+            echo "Run the same checks locally before pushing:"
+            echo ""
+            echo '```bash'
+            echo "python scripts/validate.py"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
